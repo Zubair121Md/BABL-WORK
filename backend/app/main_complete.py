@@ -335,7 +335,13 @@ async def login(login_data: dict):
         logger.info(f"Login attempt: username={username}")
         
         if username == "admin" and password == "admin123":
-            user = User(id=1, username="admin", email="admin@pharmacy.com", full_name="Admin User", role="super_admin")
+            user = User(
+                id=1,
+                username="admin",
+                email="admin@pharmacy.com",
+                full_name="Admin User",
+                role="super_admin",
+            )
             return {
                 "access_token": "demo_token_12345",
                 "token_type": "bearer",
@@ -344,11 +350,17 @@ async def login(login_data: dict):
                     "username": user.username,
                     "email": user.email,
                     "full_name": user.full_name,
-                    "role": user.role
-                }
+                    "role": user.role,
+                },
             }
         elif username == "manager" and password == "manager123":
-            user = User(id=2, username="manager", email="manager@pharmacy.com", full_name="Manager User", role="admin")
+            user = User(
+                id=2,
+                username="manager",
+                email="manager@pharmacy.com",
+                full_name="Manager User",
+                role="admin",
+            )
             return {
                 "access_token": "demo_token_manager_12345",
                 "token_type": "bearer",
@@ -357,11 +369,17 @@ async def login(login_data: dict):
                     "username": user.username,
                     "email": user.email,
                     "full_name": user.full_name,
-                    "role": user.role
-                }
+                    "role": user.role,
+                },
             }
         elif username == "user" and password == "user123":
-            user = User(id=3, username="user", email="user@pharmacy.com", full_name="Regular User", role="user")
+            user = User(
+                id=3,
+                username="user",
+                email="user@pharmacy.com",
+                full_name="Regular User",
+                role="user",
+            )
             return {
                 "access_token": "demo_token_user_12345",
                 "token_type": "bearer",
@@ -370,8 +388,8 @@ async def login(login_data: dict):
                     "username": user.username,
                     "email": user.email,
                     "full_name": user.full_name,
-                    "role": user.role
-                }
+                    "role": user.role,
+                },
             }
         
         logger.warning(f"Failed login attempt: username={username}")
@@ -379,6 +397,14 @@ async def login(login_data: dict):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Login error: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Login failed: {str(e)}",
         )
     except HTTPException:
         raise
@@ -546,35 +572,53 @@ file_processor = FileProcessor()
 # Upload endpoints
 @app.post("/api/v1/upload/invoice-only")
 async def upload_invoice(file: UploadFile = File(...), current_user: User = Depends(get_current_user)):
-    if not file.filename.endswith(('.xlsx', '.xls')):
-        raise HTTPException(status_code=400, detail="File must be an Excel file")
+    if not file.filename or not file.filename.endswith(('.xlsx', '.xls')):
+        raise HTTPException(status_code=400, detail="File must be an Excel file (.xlsx or .xls)")
     
+    tmp_file_path = None
     try:
-        # Clear existing invoice data before processing new file
+        logger.info(f"Upload invoice file: {file.filename} by user {current_user.username}")
+        
+        # Clear existing invoice data for this user before processing new file
         from app.database import get_db, Invoice
+        user_id = current_user.id if hasattr(current_user, 'id') else 1
         db = next(get_db())
         try:
-            db.query(Invoice).delete()
+            db.query(Invoice).filter(Invoice.user_id == user_id).delete()
             db.commit()
+            logger.info(f"Cleared existing invoice data for user {user_id}")
+        except Exception as e:
+            logger.warning(f"Error clearing existing invoice data: {str(e)}")
+            db.rollback()
         finally:
             db.close()
         
         # Save uploaded file temporarily
         with tempfile.NamedTemporaryFile(delete=False, suffix='.xlsx') as tmp_file:
             content = await file.read()
+            if not content:
+                raise HTTPException(status_code=400, detail="Uploaded file is empty")
             tmp_file.write(content)
             tmp_file_path = tmp_file.name
+            logger.info(f"Saved temporary file: {tmp_file_path}, size: {len(content)} bytes")
         
         # Process the invoice file
-        result = file_processor.process_invoice_file(tmp_file_path)
+        logger.info(f"Processing invoice file: {tmp_file_path}")
+        user_id = current_user.id if hasattr(current_user, 'id') else 1
+        result = file_processor.process_invoice_file(tmp_file_path, user_id=user_id)
+        logger.info(f"Processing result: {result}")
         
         # Clean up temporary file
-        os.unlink(tmp_file_path)
+        if tmp_file_path and os.path.exists(tmp_file_path):
+            os.unlink(tmp_file_path)
         
-        if not result["success"]:
-            raise HTTPException(status_code=400, detail=result["error"])
+        if not result.get("success", False):
+            error_msg = result.get("error", "Unknown error processing file")
+            logger.error(f"File processing failed: {error_msg}")
+            raise HTTPException(status_code=400, detail=error_msg)
         
         # Return processing summary (DB already updated inside processor)
+        logger.info(f"File processed successfully: {result.get('processed_rows', 0)} rows")
         return {
             "message": "Invoice file processed successfully",
             "filename": file.filename,
@@ -584,7 +628,16 @@ async def upload_invoice(file: UploadFile = File(...), current_user: User = Depe
             "unmatched_pharmacies": result.get("unmatched_pharmacies", [])
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
+        logger.error(f"Error processing invoice file: {str(e)}", exc_info=True)
+        # Clean up temporary file if it exists
+        if tmp_file_path and os.path.exists(tmp_file_path):
+            try:
+                os.unlink(tmp_file_path)
+            except:
+                pass
         raise HTTPException(status_code=500, detail=f"Error processing file: {str(e)}")
 
 @app.post("/api/v1/upload/master-only")
@@ -643,7 +696,8 @@ async def upload_enhanced(file: UploadFile = File(...), current_user: User = Dep
             tmp_file_path = tmp_file.name
         
         # Process as invoice file for enhanced upload
-        result = file_processor.process_invoice_file(tmp_file_path)
+        user_id = current_user.id if hasattr(current_user, 'id') else 1
+        result = file_processor.process_invoice_file(tmp_file_path, user_id=user_id)
         
         # Clean up temporary file
         os.unlink(tmp_file_path)
@@ -685,9 +739,12 @@ async def analyze_data(current_user: User = Depends(get_current_user)):
         # Import models
         from app.database import Invoice, MasterMapping
         
-        # Get data from database with limits for performance
-        invoice_records = db.query(Invoice).limit(10000).all()  # Limit to prevent memory issues
-        master_records = db.query(MasterMapping).limit(10000).all()
+        # Get data from database - filter by user_id to get only current user's data
+        user_id = current_user.id if hasattr(current_user, 'id') else 1
+        invoice_records = db.query(Invoice).filter(Invoice.user_id == user_id).all()
+        master_records = db.query(MasterMapping).all()  # Master data is shared across users
+        
+        logger.info(f"Found {len(invoice_records)} invoice records and {len(master_records)} master records for analysis")
         
         if not invoice_records or not master_records:
             return {
@@ -697,13 +754,20 @@ async def analyze_data(current_user: User = Depends(get_current_user)):
             }
         
         # Convert to DataFrames for processing
+        # Track Ace Care for debugging
+        ace_care_in_invoices = [r for r in invoice_records if 'ace care' in (r.pharmacy_name or '').lower()]
+        logger.info(f"Before analyze: Found {len(ace_care_in_invoices)} Ace Care invoices in database")
+        if ace_care_in_invoices:
+            ace_care_total_before = sum(float(r.amount) for r in ace_care_in_invoices)
+            logger.info(f"Ace Care total before analyze: {ace_care_total_before:.2f}")
+        
         invoice_data = []
         for record in invoice_records:
             invoice_data.append({
                 'Pharmacy_Name': record.pharmacy_name,
                 'Product': record.product,
                 'Quantity': record.quantity,
-                'Amount': record.amount,
+                'Amount': float(record.amount),  # Ensure it's a float
                 'Generated_Pharmacy_ID': record.pharmacy_id
             })
         
@@ -733,6 +797,10 @@ async def analyze_data(current_user: User = Depends(get_current_user)):
             'Amount': 'amount'
         })
         
+        # Add alternative field names for the matching function (after renaming to avoid duplicates)
+        invoice_df['revenue'] = invoice_df['amount']
+        invoice_df['total'] = invoice_df['amount']
+        
         master_df = master_df.rename(columns={
             'Pharmacy_Names': 'pharmacy_names',
             'Product_Names': 'product_names',
@@ -747,18 +815,26 @@ async def analyze_data(current_user: User = Depends(get_current_user)):
         
         # Data already has IDs from file processing, no need to regenerate
 
-        # IMPORTANT: clear previously stored invoices to prevent duplicate rows on re-analysis
+        # IMPORTANT: clear previously stored invoices for THIS USER ONLY to prevent duplicate rows on re-analysis
         # We rebuild matched invoices from the current in-memory DataFrame below
-        db.query(Invoice).delete()
+        logger.info(f"Deleting {len(invoice_records)} existing invoice records for user {user_id} before re-matching")
+        db.query(Invoice).filter(Invoice.user_id == user_id).delete()
         db.commit()
 
-        # Clear old unmatched records before processing new data
+        # Clear old unmatched records for this user before processing new data
         from app.database import Unmatched
-        db.query(Unmatched).delete()
+        db.query(Unmatched).filter(Unmatched.user_id == user_id).delete()
         db.commit()
         
+        logger.info(f"Running merge_invoice_with_master on {len(invoice_df)} invoice records")
         # Data is already in database from file uploads, just run the matching
         matched_count, unmatched_count = merge_invoice_with_master(invoice_df, current_user.id if hasattr(current_user, 'id') else 1, db)
+        
+        # Verify Ace Care after matching
+        ace_care_after = db.query(Invoice).filter(Invoice.pharmacy_name.ilike('%ace care%')).all()
+        ace_care_after_count = len(ace_care_after)
+        ace_care_after_total = sum(float(inv.amount) for inv in ace_care_after)
+        logger.info(f"After analyze: Found {ace_care_after_count} Ace Care invoices, Total: {ace_care_after_total:.2f}")
         
         # Calculate analytics data for this specific analysis
         from app.tasks_enhanced import create_chart_ready_data
@@ -1204,73 +1280,155 @@ async def clear_recent_uploads(current_user: User = Depends(get_current_user)):
     return {"success": True, "message": "Recent uploads and all data cleared"}
 
 @app.get("/api/v1/analytics/export-mapped-data")
-async def export_mapped_data(format: str = "csv", current_user: User = Depends(get_current_user)):
-    """Export mapped data after analysis"""
+async def export_mapped_data(format: str = "csv", aggregate_splits: bool = Query(False, description="Aggregate split invoices back to original"), current_user: User = Depends(get_current_user)):
+    """Export mapped data after analysis
+    
+    Args:
+        format: Export format ('csv' or 'xlsx')
+        aggregate_splits: If True, aggregate split invoices back to original invoices (combines split allocations)
+    """
+    db = None
+    export_data = []
+    
     try:
         from app.database import get_db
         from app.tasks_enhanced import get_matched_results_with_doctor_info
-        
-        # Get database session
-        db = next(get_db())
-        
-        # Get matched results from database
-        matched_results = get_matched_results_with_doctor_info(db, current_user.id)
-        
-        if not matched_results:
-            raise HTTPException(status_code=404, detail="No mapped data available. Please run analysis first.")
-        
-        # Generate export data
-        export_data = []
-        for result in matched_results:
-            export_data.append({
-                "Doctor_ID": result.get("Doctor_ID", ""),
-                "Doctor_Name": result.get("Doctor_Name", ""),
-                "REP_Name": result.get("REP_Name", ""),
-                "Pharmacy_Name": result.get("Pharmacy_Name", ""),
-                "Pharmacy_ID": result.get("Pharmacy_ID", ""),
-                "Product": result.get("Product", ""),
-                "Quantity": result.get("Quantity", 0),
-                "Revenue": result.get("Revenue", 0.0)
-            })
-        
-        db.close()
-        
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error generating export data: {str(e)}")
-    
-    if format.lower() == "csv":
-        # Generate CSV
+        from app.database import Invoice, MasterMapping
         import io
         import csv
         from fastapi.responses import Response
+        from collections import defaultdict
         
-        output = io.StringIO()
-        writer = csv.DictWriter(output, fieldnames=export_data[0].keys())
-        writer.writeheader()
-        writer.writerows(export_data)
+        # Get database session
+        db_generator = get_db()
+        db = next(db_generator)
         
-        return Response(
-            content=output.getvalue(),
-            media_type="text/csv",
-            headers={"Content-Disposition": "attachment; filename=mapped_data.csv"}
-        )
-    elif format.lower() == "xlsx":
-        # Generate Excel
-        import io
-        from fastapi.responses import Response
+        # Check if there are any invoices first
+        invoice_count = db.query(Invoice).filter(Invoice.user_id == current_user.id).count()
+        logger.info(f"Found {invoice_count} invoices for user {current_user.id}")
         
-        df = pd.DataFrame(export_data)
-        output = io.BytesIO()
-        df.to_excel(output, index=False, engine='openpyxl')
-        output.seek(0)
+        if invoice_count == 0:
+            raise HTTPException(status_code=404, detail="No invoice data found. Please upload invoice file first.")
         
-        return Response(
-            content=output.getvalue(),
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": "attachment; filename=mapped_data.xlsx"}
-        )
-    else:
-        raise HTTPException(status_code=400, detail="Unsupported format. Use 'csv' or 'xlsx'")
+        if aggregate_splits:
+            # Aggregate split invoices back to the original invoice rows
+            invoices = db.query(Invoice).filter(Invoice.user_id == current_user.id).all()
+            
+            grouped = defaultdict(
+                lambda: {
+                    "quantity": 0,
+                    "revenue": 0.0,
+                    "doctors": set(),
+                    "rep": "",
+                    "pharmacy_name": "",
+                    "pharmacy_id": "",
+                }
+            )
+            
+            for inv in invoices:
+                key = (inv.pharmacy_id, inv.product, inv.invoice_date or inv.created_at)
+                master = db.query(MasterMapping).filter_by(id=inv.master_mapping_id).first() if inv.master_mapping_id else None
+                
+                grouped[key]["quantity"] += inv.quantity
+                grouped[key]["revenue"] += float(inv.amount)
+                if master:
+                    grouped[key]["doctors"].add(master.doctor_names)
+                    if not grouped[key]["rep"]:
+                        grouped[key]["rep"] = master.rep_names or ""
+                    if not grouped[key]["pharmacy_name"]:
+                        grouped[key]["pharmacy_name"] = master.pharmacy_names or inv.pharmacy_name
+                    if not grouped[key]["pharmacy_id"]:
+                        grouped[key]["pharmacy_id"] = master.pharmacy_id or inv.pharmacy_id
+                else:
+                    grouped[key]["pharmacy_name"] = inv.pharmacy_name
+                    grouped[key]["pharmacy_id"] = inv.pharmacy_id
+            
+            for (pharmacy_id, product, _), data in grouped.items():
+                doctor_names = ", ".join(sorted(data["doctors"])) if data["doctors"] else ""
+                export_data.append({
+                    "Doctor_ID": "",
+                    "Doctor_Name": doctor_names or "Multiple Doctors" if data["doctors"] else "",
+                    "REP_Name": data["rep"],
+                    "Pharmacy_Name": data["pharmacy_name"],
+                    "Pharmacy_ID": data["pharmacy_id"] or pharmacy_id,
+                    "Product": product,
+                    "Quantity": data["quantity"],
+                    "Revenue": round(data["revenue"], 2),
+                })
+            
+            logger.info(f"Aggregated {len(invoices)} invoices into {len(export_data)} original rows for export")
+        else:
+            matched_results = get_matched_results_with_doctor_info(db, current_user.id)
+            logger.info(f"Found {len(matched_results)} matched results for export")
+            
+            if not matched_results:
+                raise HTTPException(
+                    status_code=404,
+                    detail="No mapped data available. Please run analysis to match invoices with master data first.",
+                )
+            
+            for result in matched_results:
+                export_data.append({
+                    "Doctor_ID": result.get("Doctor_ID", ""),
+                    "Doctor_Name": result.get("Doctor_Name", ""),
+                    "REP_Name": result.get("REP_Name", ""),
+                    "Pharmacy_Name": result.get("Pharmacy_Name", ""),
+                    "Pharmacy_ID": result.get("Pharmacy_ID", ""),
+                    "Product": result.get("Product", ""),
+                    "Quantity": result.get("Quantity", 0),
+                    "Revenue": result.get("Revenue", 0.0),
+                })
+        
+        # Close database connection before generating file
+        if db:
+            db.close()
+            db = None
+        
+        # Generate export file based on format
+        default_headers = ["Doctor_ID", "Doctor_Name", "REP_Name", "Pharmacy_Name", "Pharmacy_ID", "Product", "Quantity", "Revenue"]
+        
+        if format.lower() == "csv":
+            output = io.StringIO()
+            fieldnames = export_data[0].keys() if export_data else default_headers
+            writer = csv.DictWriter(output, fieldnames=fieldnames)
+            writer.writeheader()
+            if export_data:
+                writer.writerows(export_data)
+            
+            return Response(
+                content=output.getvalue(),
+                media_type="text/csv",
+                headers={"Content-Disposition": "attachment; filename=mapped_data.csv"}
+            )
+        elif format.lower() == "xlsx":
+            output = io.BytesIO()
+            if export_data:
+                df = pd.DataFrame(export_data)
+            else:
+                df = pd.DataFrame(columns=default_headers)
+            
+            df.to_excel(output, index=False, engine='openpyxl')
+            output.seek(0)
+            
+            return Response(
+                content=output.getvalue(),
+                media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                headers={"Content-Disposition": "attachment; filename=mapped_data.xlsx"}
+            )
+        else:
+            raise HTTPException(status_code=400, detail="Unsupported format. Use 'csv' or 'xlsx'")
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error generating export data: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error generating export data: {str(e)}")
+    finally:
+        try:
+            if db:
+                db.close()
+        except Exception:
+            pass
 
 # Data Quality endpoints (Phase 12)
 @app.get("/api/v1/analytics/data-quality")

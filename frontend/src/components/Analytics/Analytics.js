@@ -123,9 +123,9 @@ function RevenueListView({
           <Typography variant="h6" gutterBottom>
             {title}
           </Typography>
-          <Chip
+          <Chip 
             label={`Total: ${formattedSummary}`}
-            color="primary"
+            color="primary" 
             variant="outlined"
           />
         </Box>
@@ -133,9 +133,9 @@ function RevenueListView({
       
       {!title && (
         <Box display="flex" justifyContent="flex-end" alignItems="center" mb={2}>
-          <Chip
+          <Chip 
             label={`Total: ${formattedSummary}`}
-            color="primary"
+            color="primary" 
             variant="outlined"
           />
         </Box>
@@ -149,7 +149,7 @@ function RevenueListView({
                 <TableCell><strong>Name</strong></TableCell>
                 <TableCell align="right"><strong>{metricLabel}</strong></TableCell>
                 {showPercentage && (
-                  <TableCell align="right"><strong>% of Total</strong></TableCell>
+                <TableCell align="right"><strong>% of Total</strong></TableCell>
                 )}
                 {extraColumns?.map((col, idx) => (
                   <TableCell key={idx} align={col.align || 'left'}>
@@ -175,10 +175,10 @@ function RevenueListView({
                     sx={{ cursor: onRowClick ? 'pointer' : 'default' }}
                   >
                     <TableCell>
-                      <Chip
-                        label={index + 1}
-                        size="small"
-                        color="primary"
+                      <Chip 
+                        label={index + 1} 
+                        size="small" 
+                        color="primary" 
                         variant="outlined"
                       />
                     </TableCell>
@@ -193,11 +193,11 @@ function RevenueListView({
                       </Typography>
                     </TableCell>
                     {showPercentage && (
-                      <TableCell align="right">
-                        <Typography variant="body2" color="text.secondary">
-                          {percentage.toFixed(1)}%
-                        </Typography>
-                      </TableCell>
+                    <TableCell align="right">
+                      <Typography variant="body2" color="text.secondary">
+                        {percentage.toFixed(1)}%
+                      </Typography>
+                    </TableCell>
                     )}
                     {extraColumns?.map((col, idx) => (
                       <TableCell key={idx} align={col.align || 'left'}>
@@ -643,17 +643,17 @@ function Analytics() {
                 >
                   {showLowQuantity ? "Show All" : "Show Low Quantity"}
                 </Button>
-                <FormControl size="small" sx={{ minWidth: 120 }}>
-                  <InputLabel>Chart Type</InputLabel>
-                  <Select
-                    value={chartType}
-                    label="Chart Type"
-                    onChange={handleChartTypeChange}
-                  >
-                    <MenuItem value="bar">Bar Chart</MenuItem>
-                    <MenuItem value="pie">Pie Chart</MenuItem>
-                  </Select>
-                </FormControl>
+              <FormControl size="small" sx={{ minWidth: 120 }}>
+                <InputLabel>Chart Type</InputLabel>
+                <Select
+                  value={chartType}
+                  label="Chart Type"
+                  onChange={handleChartTypeChange}
+                >
+                  <MenuItem value="bar">Bar Chart</MenuItem>
+                  <MenuItem value="pie">Pie Chart</MenuItem>
+                </Select>
+              </FormControl>
               </Box>
             </Box>
             <ResponsiveContainer width="100%" height={revenueByDoctor?.length > 10 ? 600 : 500}>

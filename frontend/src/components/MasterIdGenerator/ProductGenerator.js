@@ -108,16 +108,16 @@ const ProductGenerator = () => {
     setError('');
     try {
       const response = await generatorAPI.generateId(productInput.trim(), 'product');
-      const newEntry = {
-        id: Date.now(),
-        originalName: productInput,
+    const newEntry = {
+      id: Date.now(),
+      originalName: productInput,
         generatedId: response.data.generated_id,
         price: response.data.metadata?.price,
         matchedOriginal: response.data.metadata?.matched_original,
-        timestamp: new Date().toLocaleString(),
-      };
+      timestamp: new Date().toLocaleString(),
+    };
 
-      setGeneratedIds(prev => [newEntry, ...prev]);
+    setGeneratedIds(prev => [newEntry, ...prev]);
       setProductInput('');
       
       // Refresh product list

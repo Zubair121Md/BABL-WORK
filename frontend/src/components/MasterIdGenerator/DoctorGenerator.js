@@ -43,15 +43,15 @@ const DoctorGenerator = () => {
     setError('');
     try {
       const response = await generatorAPI.generateId(doctorInput.trim(), 'doctor');
-      const newEntry = {
-        id: Date.now(),
-        originalName: doctorInput,
+    const newEntry = {
+      id: Date.now(),
+      originalName: doctorInput,
         generatedId: response.data.generated_id,
-        timestamp: new Date().toLocaleString(),
-      };
+      timestamp: new Date().toLocaleString(),
+    };
 
-      setGeneratedIds(prev => [newEntry, ...prev]);
-      setDoctorInput('');
+    setGeneratedIds(prev => [newEntry, ...prev]);
+    setDoctorInput('');
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to generate doctor ID');
     } finally {

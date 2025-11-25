@@ -53,15 +53,97 @@ class FileProcessor:
         
         return len(missing_columns) == 0, missing_columns
     
-    def process_invoice_file(self, file_path: str) -> Dict:
+    def process_invoice_file(self, file_path: str, user_id: int = 1) -> Dict:
         """
         Process invoice file and generate pharmacy IDs, storing directly in database
+        Ensures ALL rows are read and processed correctly
+        
+        Args:
+            file_path: Path to the invoice Excel file
+            user_id: ID of the user uploading the file (default: 1)
         """
         try:
             from app.database import get_db, Invoice
             
-            # Read Excel file
-            df = pd.read_excel(file_path, engine='openpyxl')
+            # Read Excel file - ensure we read ALL rows including empty ones initially
+            # Then filter out completely empty rows
+            logger.info(f"Reading Excel file: {file_path}")
+            
+            # Read with explicit parameters to ensure we get all data
+            # Don't use dtype=str as it causes issues with numeric columns
+            # Instead, read normally and handle NaN values properly
+            # Use header=0 to ensure first row is treated as header
+            df = pd.read_excel(
+                file_path, 
+                engine='openpyxl', 
+                keep_default_na=False,
+                na_values=['', ' ', 'NULL', 'null', 'None', 'none'],
+                header=0  # Explicitly set first row as header
+            )
+            
+            # Verify we read the file correctly by checking total rows
+            # Open the file with openpyxl directly to count actual rows
+            try:
+                from openpyxl import load_workbook
+                wb = load_workbook(file_path, read_only=True, data_only=True)
+                ws = wb.active
+                # Count non-empty rows (skip header)
+                actual_row_count = sum(1 for row in ws.iter_rows(min_row=2) if any(cell.value for cell in row))
+                wb.close()
+                logger.info(f"Excel file has {actual_row_count} data rows (excluding header) according to openpyxl")
+                logger.info(f"Pandas read {len(df)} rows")
+                if abs(actual_row_count - len(df)) > 5:  # Allow small difference for completely empty rows
+                    logger.warning(f"Row count mismatch! Excel has {actual_row_count} rows, pandas read {len(df)} rows")
+            except Exception as e:
+                logger.warning(f"Could not verify row count with openpyxl: {str(e)}")
+            
+            # Log initial file reading stats
+            logger.info(f"Initial file read: {len(df)} total rows, {len(df.columns)} columns")
+            logger.info(f"Columns found: {list(df.columns)}")
+            
+            # Count rows by pharmacy name BEFORE filtering (for debugging)
+            if 'Pharmacy_Name' in df.columns:
+                try:
+                    pharmacy_counts = df['Pharmacy_Name'].astype(str).str.strip().value_counts()
+                    # Filter Ace Care using boolean indexing properly
+                    ace_care_mask = pharmacy_counts.index.str.contains('ace care', case=False, na=False)
+                    ace_care_in_file = pharmacy_counts[ace_care_mask]
+                    if len(ace_care_in_file) > 0:
+                        logger.info(f"Ace Care rows in file (before filtering): {ace_care_in_file.to_dict()}")
+                    logger.info(f"Top 10 pharmacies by row count: {pharmacy_counts.head(10).to_dict()}")
+                except Exception as e:
+                    logger.warning(f"Error counting pharmacies: {str(e)}")
+            
+            # Remove completely empty rows (where all key columns are empty)
+            # But keep rows where at least one key field has data
+            required_cols = ['Pharmacy_Name', 'Product', 'Quantity', 'Amount']
+            before_filter = len(df)
+            
+            # Filter out rows where ALL required columns are empty/NaN
+            df = df.dropna(subset=required_cols, how='all')
+            
+            # Also remove rows where Pharmacy_Name is empty (most critical field)
+            # Create boolean mask to avoid Series boolean ambiguity
+            pharmacy_name_series = df['Pharmacy_Name'].astype(str).str.strip()
+            non_empty_mask = (pharmacy_name_series != '') & (pharmacy_name_series.str.lower() != 'nan')
+            df = df[non_empty_mask]
+            
+            after_filter = len(df)
+            logger.info(f"After filtering empty rows: {before_filter} -> {after_filter} rows")
+            
+            # Count rows by pharmacy name AFTER filtering
+            if 'Pharmacy_Name' in df.columns:
+                try:
+                    pharmacy_counts_after = df['Pharmacy_Name'].astype(str).str.strip().value_counts()
+                    # Filter Ace Care using boolean indexing properly
+                    ace_care_mask_after = pharmacy_counts_after.index.str.contains('ace care', case=False, na=False)
+                    ace_care_after = pharmacy_counts_after[ace_care_mask_after]
+                    if len(ace_care_after) > 0:
+                        logger.info(f"Ace Care rows after filtering: {ace_care_after.to_dict()}")
+                        total_ace_care_rows = ace_care_after.sum()
+                        logger.info(f"Total Ace Care rows after filtering: {total_ace_care_rows}")
+                except Exception as e:
+                    logger.warning(f"Error counting pharmacies after filtering: {str(e)}")
             
             # Validate columns
             is_valid, missing_cols = self.validate_invoice_columns(df)
@@ -79,12 +161,41 @@ class FileProcessor:
                 # Process each row and generate IDs
                 processed_data = []
                 unmatched_pharmacies = []
+                ace_care_count = 0
+                ace_care_total = 0.0
+                
+                # Reset index to ensure we have sequential row numbers
+                df = df.reset_index(drop=True)
+                
+                logger.info(f"Processing {len(df)} rows from file")
                 
                 for index, row in df.iterrows():
-                    pharmacy_name = str(row['Pharmacy_Name']).strip()
-                    product = str(row['Product']).strip()
-                    quantity = float(row['Quantity']) if pd.notna(row['Quantity']) else 0
-                    amount = float(row['Amount']) if pd.notna(row['Amount']) else 0
+                    # Get values with proper handling of NaN/empty
+                    pharmacy_name = str(row['Pharmacy_Name']).strip() if pd.notna(row['Pharmacy_Name']) else ''
+                    product = str(row['Product']).strip() if pd.notna(row['Product']) else ''
+                    
+                    # Handle quantity and amount - convert to numeric, default to 0 if invalid
+                    try:
+                        quantity = float(row['Quantity']) if pd.notna(row['Quantity']) and str(row['Quantity']).strip() != '' else 0.0
+                    except (ValueError, TypeError):
+                        quantity = 0.0
+                    
+                    try:
+                        amount = float(row['Amount']) if pd.notna(row['Amount']) and str(row['Amount']).strip() != '' else 0.0
+                    except (ValueError, TypeError):
+                        amount = 0.0
+                    
+                    # Skip rows with empty pharmacy name (shouldn't happen after filtering, but double-check)
+                    if not pharmacy_name or pharmacy_name.lower() == 'nan':
+                        logger.warning(f"Row {index + 2}: Skipping row with empty pharmacy name")
+                        continue
+                    
+                    # Track Ace Care for debugging
+                    if 'ace care' in pharmacy_name.lower():
+                        ace_care_count += 1
+                        ace_care_total += amount
+                        if ace_care_count <= 5 or ace_care_count % 10 == 0:
+                            logger.info(f"Ace Care row {ace_care_count}: {pharmacy_name}, Product: {product}, Qty: {quantity}, Amount: {amount}")
                     
                     # Use full pharmacy name for both facility and location (no splitting)
                     # Generate ID using the same logic as tasks_enhanced.py
@@ -97,9 +208,10 @@ class FileProcessor:
                             pharmacy_id=generated_id.replace('-', '_'),
                             pharmacy_name=pharmacy_name,
                             product=product,
-                            quantity=int(quantity),
-                            amount=amount,
-                            user_id=1  # Default user ID
+                            quantity=int(quantity) if quantity > 0 else 0,
+                            amount=float(amount),
+                            user_id=user_id,  # Use provided user_id
+                            invoice_date=datetime.now()  # Set invoice date
                         )
                         db.add(invoice_record)
                     
@@ -123,16 +235,49 @@ class FileProcessor:
                             "reason": "Invalid pharmacy name"
                         })
                 
+                # Log Ace Care summary
+                logger.info(f"Ace Care summary: {ace_care_count} rows found, Total amount: {ace_care_total:.2f}")
+                
                 # Commit to database
                 db.commit()
+                logger.info(f"Committed {len(processed_data)} invoice records to database")
+                
+                # Verify what was actually stored for Ace Care
+                ace_care_in_db = db.query(Invoice).filter(Invoice.pharmacy_name.ilike('%ace care%')).all()
+                ace_care_db_count = len(ace_care_in_db)
+                ace_care_db_total = sum(float(inv.amount) for inv in ace_care_in_db)
+                logger.info(f"Ace Care in database: {ace_care_db_count} records, Total: {ace_care_db_total:.2f}")
+                
+                # Create pharmacy summary for debugging
+                pharmacy_summary = {}
+                for row in processed_data:
+                    pharm_name = row['original_pharmacy_name']
+                    if pharm_name not in pharmacy_summary:
+                        pharmacy_summary[pharm_name] = {'count': 0, 'total_amount': 0.0}
+                    pharmacy_summary[pharm_name]['count'] += 1
+                    pharmacy_summary[pharm_name]['total_amount'] += row['amount']
+                
+                # Log top pharmacies
+                sorted_pharmacies = sorted(pharmacy_summary.items(), key=lambda x: x[1]['total_amount'], reverse=True)
+                logger.info(f"Top 10 pharmacies by revenue: {[(name, data['count'], data['total_amount']) for name, data in sorted_pharmacies[:10]]}")
                 
                 # Do not create a RecentUpload here; analysis endpoint will create one
                 
             except Exception as e:
                 db.rollback()
+                logger.error(f"Error processing rows: {str(e)}", exc_info=True)
                 raise e
             finally:
                 db.close()
+            
+            # Create pharmacy breakdown for response
+            pharmacy_breakdown = {}
+            for row in processed_data:
+                pharm_name = row['original_pharmacy_name']
+                if pharm_name not in pharmacy_breakdown:
+                    pharmacy_breakdown[pharm_name] = {'rows': 0, 'total_amount': 0.0}
+                pharmacy_breakdown[pharm_name]['rows'] += 1
+                pharmacy_breakdown[pharm_name]['total_amount'] += row['amount']
             
             return {
                 "success": True,
@@ -143,12 +288,15 @@ class FileProcessor:
                     "total_rows": len(df),
                     "valid_rows": len([d for d in processed_data if d["generated_id"] != "INVALID"]),
                     "invalid_rows": len(unmatched_pharmacies),
-                    "unique_pharmacies": len(set(d["generated_id"] for d in processed_data if d["generated_id"] != "INVALID"))
-                }
+                    "unique_pharmacies": len(set(d["generated_id"] for d in processed_data if d["generated_id"] != "INVALID")),
+                    "ace_care_rows": ace_care_count,
+                    "ace_care_total": ace_care_total
+                },
+                "pharmacy_breakdown": {k: {"rows": v["rows"], "total_amount": round(v["total_amount"], 2)} for k, v in sorted(pharmacy_breakdown.items(), key=lambda x: x[1]["total_amount"], reverse=True)[:20]}
             }
             
         except Exception as e:
-            logger.error(f"Error processing invoice file: {str(e)}")
+            logger.error(f"Error processing invoice file: {str(e)}", exc_info=True)
             return {
                 "success": False,
                 "error": str(e),

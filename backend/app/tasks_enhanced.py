@@ -283,6 +283,8 @@ def normalize_product_name(product_name: str) -> str:
     normalized = re.sub(r'\s*\d+\s*[Xx×]\s*\d+\s*', ' ', normalized)
     # Remove: 10STR/BX, (10STR/BX), etc.
     normalized = re.sub(r'\s*\(?\s*\d+\s*STR\s*/\s*BX\s*\)?\s*', ' ', normalized, flags=re.IGNORECASE)
+    # Remove pack sizes like 10S, 15S, 30S (tablets/capsules count)
+    normalized = re.sub(r'\s*\d+\s*S\b', ' ', normalized)
     
     # Step 5: Remove volume/quantity suffixes at the end
     # Handle: 100ML, 10ML, 60ML, 200ML, 100 ML, etc.
@@ -664,9 +666,13 @@ def merge_invoice_with_master(df: pd.DataFrame, user_id: int, db: Session) -> Tu
                     # Apply split ratios
                     total_ratio = sum(entry.get("ratio", 0) for entry in split_rule.rules)
                     if total_ratio > 0:
-                        # Calculate total revenue - use actual amount if available, otherwise calculate from quantity × price
+                        # Calculate total revenue - use actual amount from invoice row FIRST, then fallback to calculated
                         invoice_amount = row.get('amount', row.get('revenue', row.get('total', None)))
-                        if invoice_amount and pd.notna(invoice_amount):
+                        # Handle Series case - extract scalar value if it's a Series
+                        if isinstance(invoice_amount, pd.Series):
+                            invoice_amount = invoice_amount.iloc[0] if len(invoice_amount) > 0 else None
+                        # Check if invoice_amount is valid
+                        if invoice_amount is not None and pd.notna(invoice_amount) and invoice_amount != '':
                             try:
                                 total_revenue = float(invoice_amount)
                             except (ValueError, TypeError):
@@ -707,42 +713,69 @@ def merge_invoice_with_master(df: pd.DataFrame, user_id: int, db: Session) -> Tu
                     else:
                         logger.warning(f"Invalid split rule (total_ratio=0) for {pharmacy_name} + '{row['product']}', using first record")
                         master_record = master_records[0]
-                        product_price = float(master_record.product_price) if master_record.product_price else 0.0
-                        calculated_revenue = quantity * product_price
+                        # Use actual invoice amount if available, otherwise calculate
+                        invoice_amount = row.get('amount', row.get('revenue', row.get('total', None)))
+                        # Handle Series case - extract scalar value if it's a Series
+                        if isinstance(invoice_amount, pd.Series):
+                            invoice_amount = invoice_amount.iloc[0] if len(invoice_amount) > 0 else None
+                        # Check if invoice_amount is valid
+                        if invoice_amount is not None and pd.notna(invoice_amount) and invoice_amount != '':
+                            try:
+                                actual_revenue = float(invoice_amount)
+                            except (ValueError, TypeError):
+                                product_price = float(master_record.product_price) if master_record.product_price else 0.0
+                                actual_revenue = quantity * product_price
+                        else:
+                            product_price = float(master_record.product_price) if master_record.product_price else 0.0
+                            actual_revenue = quantity * product_price
+                        
                         invoice = Invoice(
                             pharmacy_id=matched_pharmacy_id,
                             pharmacy_name=pharmacy_name,
                             product=row['product'],
                             quantity=quantity,
-                            amount=calculated_revenue,
+                            amount=actual_revenue,
                             user_id=user_id,
                             master_mapping_id=master_record.id  # Link to specific master record (doctor)
                         )
                         db.add(invoice)
                         matched_count += 1
-                        logger.info(f"Matched ({match_method}): {pharmacy_name} + '{row['product']}' -> {master_record.doctor_names} (Revenue: {calculated_revenue})")
+                        logger.info(f"Matched ({match_method}): {pharmacy_name} + '{row['product']}' -> {master_record.doctor_names} (Revenue: {actual_revenue})")
                 else:
                     # No split rule or only one master record - use first/only record
                     master_record = master_records[0]
-                product_price = float(master_record.product_price) if master_record.product_price else 0.0
-                calculated_revenue = quantity * product_price
-                
-                invoice = Invoice(
+                    # Use actual invoice amount if available, otherwise calculate from master price
+                    invoice_amount = row.get('amount', row.get('revenue', row.get('total', None)))
+                    # Handle Series case - extract scalar value if it's a Series
+                    if isinstance(invoice_amount, pd.Series):
+                        invoice_amount = invoice_amount.iloc[0] if len(invoice_amount) > 0 else None
+                    # Check if invoice_amount is valid
+                    if invoice_amount is not None and pd.notna(invoice_amount) and invoice_amount != '':
+                        try:
+                            actual_revenue = float(invoice_amount)
+                        except (ValueError, TypeError):
+                            product_price = float(master_record.product_price) if master_record.product_price else 0.0
+                            actual_revenue = quantity * product_price
+                    else:
+                        product_price = float(master_record.product_price) if master_record.product_price else 0.0
+                        actual_revenue = quantity * product_price
+                    
+                    invoice = Invoice(
                         pharmacy_id=matched_pharmacy_id,
-                    pharmacy_name=pharmacy_name,
-                    product=row['product'],
-                    quantity=quantity,
-                        amount=calculated_revenue,
+                        pharmacy_name=pharmacy_name,
+                        product=row['product'],
+                        quantity=quantity,
+                        amount=actual_revenue,
                         user_id=user_id,
                         master_mapping_id=master_record.id  # Link to specific master record (doctor)
-                )
-                db.add(invoice)
-                matched_count += 1
-                
-                if len(master_records) > 1:
-                    logger.warning(f"Multiple masters ({len(master_records)}) for {pharmacy_name} + '{row['product']}' but no split rule - using first: {master_record.doctor_names}")
-                else:
-                    logger.info(f"Matched ({match_method}): {pharmacy_name} + '{row['product']}' -> {master_record.doctor_names} (Revenue: {calculated_revenue})")
+                    )
+                    db.add(invoice)
+                    matched_count += 1
+                    
+                    if len(master_records) > 1:
+                        logger.warning(f"Multiple masters ({len(master_records)}) for {pharmacy_name} + '{row['product']}' but no split rule - using first: {master_record.doctor_names}")
+                    else:
+                        logger.info(f"Matched ({match_method}): {pharmacy_name} + '{row['product']}' -> {master_record.doctor_names} (Revenue: {actual_revenue})")
             else:
                 # Get pharmacy name from the row (try different column names)
                 pharmacy_name = row.get('pharmacy_name', row.get('facility_name', row.get('original_pharmacy_name', 'Unknown')))
@@ -834,6 +867,7 @@ def get_matched_results_with_doctor_info(db: Session, user_id: int) -> List[Dict
         results = []
         for invoice in invoices:
             master_record = None
+            lookup_key = None
             
             # First, try to use master_mapping_id for direct linking (most accurate, especially for split rules)
             # This ensures we get the CORRECT pharmacy from master data, not the potentially wrong one from invoice
@@ -844,7 +878,7 @@ def get_matched_results_with_doctor_info(db: Session, user_id: int) -> List[Dict
             if not master_record:
                 normalized_product = normalize_product_name(invoice.product)
                 lookup_key = f"{invoice.pharmacy_id}|{normalized_product}"
-            master_record = master_lookup.get(lookup_key)
+                master_record = master_lookup.get(lookup_key)
             
             if master_record:
                 result = {

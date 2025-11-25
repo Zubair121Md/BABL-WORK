@@ -91,7 +91,7 @@ function FileUpload() {
       setUploadedFiles([...uploadedFiles, file]);
       
       // Upload invoice file
-      dispatch(uploadInvoice(file));
+          dispatch(uploadInvoice(file));
     }
   };
 
@@ -110,7 +110,7 @@ function FileUpload() {
   };
 
   const retryUpload = (file) => {
-    dispatch(uploadInvoice(file));
+        dispatch(uploadInvoice(file));
   };
 
   return (
@@ -124,104 +124,104 @@ function FileUpload() {
 
       <Card sx={{ mt: 2 }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
-            Upload Invoice Files
-          </Typography>
-          <Typography variant="body2" color="text.secondary" gutterBottom>
-            Upload Excel files containing invoice data with columns: Pharmacy_Name, Product, Quantity, Amount
-          </Typography>
-          
-          <Card
-            {...getRootProps()}
-            sx={{
-              p: 4,
-              textAlign: 'center',
-              border: '2px dashed',
-              borderColor: isDragActive ? 'primary.main' : 'grey.300',
-              bgcolor: isDragActive ? 'action.hover' : 'background.paper',
-              cursor: 'pointer',
-              '&:hover': {
-                borderColor: 'primary.main',
-                bgcolor: 'action.hover',
-              },
-            }}
-          >
-            <input {...getInputProps()} />
-            <CloudUpload sx={{ fontSize: 48, color: 'primary.main', mb: 2 }} />
             <Typography variant="h6" gutterBottom>
-              {isDragActive
-                ? 'Drop the file here...'
-                : 'Drag & drop an Excel file here, or click to select'}
+              Upload Invoice Files
             </Typography>
-            <Typography variant="body2" color="text.secondary">
-              Supports .xlsx and .xls files
+            <Typography variant="body2" color="text.secondary" gutterBottom>
+              Upload Excel files containing invoice data with columns: Pharmacy_Name, Product, Quantity, Amount
             </Typography>
-          </Card>
-
-          {error && (
-            <Alert severity="error" sx={{ mt: 2 }}>
-              {typeof error === 'string' ? error : JSON.stringify(error)}
-            </Alert>
-          )}
-
-          {loading && (
-            <Box sx={{ mt: 2 }}>
-              <Typography variant="body2" gutterBottom>
-                Uploading... {progress}%
-              </Typography>
-              <LinearProgress variant="determinate" value={progress} />
-            </Box>
-          )}
-
-          {currentUpload && (
-            <Alert severity="success" sx={{ mt: 2 }}>
+            
+            <Card
+              {...getRootProps()}
+              sx={{
+                p: 4,
+                textAlign: 'center',
+                border: '2px dashed',
+                borderColor: isDragActive ? 'primary.main' : 'grey.300',
+                bgcolor: isDragActive ? 'action.hover' : 'background.paper',
+                cursor: 'pointer',
+                '&:hover': {
+                  borderColor: 'primary.main',
+                  bgcolor: 'action.hover',
+                },
+              }}
+            >
+              <input {...getInputProps()} />
+              <CloudUpload sx={{ fontSize: 48, color: 'primary.main', mb: 2 }} />
               <Typography variant="h6" gutterBottom>
-                File uploaded successfully!
+                {isDragActive
+                  ? 'Drop the file here...'
+                  : 'Drag & drop an Excel file here, or click to select'}
               </Typography>
-              <Typography variant="body2" gutterBottom>
-                Processed {currentUpload.processed_rows} rows
+              <Typography variant="body2" color="text.secondary">
+                Supports .xlsx and .xls files
               </Typography>
-              {currentUpload.summary && (
-                <Box sx={{ mt: 1 }}>
-                  <Typography variant="body2">
-                    • Valid rows: {currentUpload.summary.valid_rows}
-                  </Typography>
-                  <Typography variant="body2">
-                    • Invalid rows: {currentUpload.summary.invalid_rows}
-                  </Typography>
-                  <Typography variant="body2">
-                    • Unique pharmacies: {currentUpload.summary.unique_pharmacies}
-                  </Typography>
-                </Box>
-              )}
-              {currentUpload.unmatched_pharmacies && currentUpload.unmatched_pharmacies.length > 0 && (
-                <Box sx={{ mt: 1 }}>
-                  <Typography variant="body2" color="warning.main">
-                    • Unmatched pharmacies: {currentUpload.unmatched_pharmacies.length}
-                  </Typography>
-                </Box>
-              )}
+            </Card>
+
+            {error && (
+              <Alert severity="error" sx={{ mt: 2 }}>
+                {typeof error === 'string' ? error : JSON.stringify(error)}
+              </Alert>
+            )}
+
+            {loading && (
               <Box sx={{ mt: 2 }}>
                 <Typography variant="body2" gutterBottom>
-                  Export processed invoice data:
+                  Uploading... {progress}%
                 </Typography>
-                <ButtonGroup variant="outlined" size="small">
-                  <Button
-                    startIcon={<Download />}
-                    onClick={() => handleExportData('csv')}
-                  >
-                    Export CSV
-                  </Button>
-                  <Button
-                    startIcon={<Download />}
-                    onClick={() => handleExportData('xlsx')}
-                  >
-                    Export Excel
-                  </Button>
-                </ButtonGroup>
+                <LinearProgress variant="determinate" value={progress} />
               </Box>
-            </Alert>
-          )}
+            )}
+
+            {currentUpload && (
+              <Alert severity="success" sx={{ mt: 2 }}>
+                <Typography variant="h6" gutterBottom>
+                  File uploaded successfully!
+                </Typography>
+                <Typography variant="body2" gutterBottom>
+                  Processed {currentUpload.processed_rows} rows
+                </Typography>
+                {currentUpload.summary && (
+                  <Box sx={{ mt: 1 }}>
+                    <Typography variant="body2">
+                      • Valid rows: {currentUpload.summary.valid_rows}
+                    </Typography>
+                    <Typography variant="body2">
+                      • Invalid rows: {currentUpload.summary.invalid_rows}
+                    </Typography>
+                    <Typography variant="body2">
+                      • Unique pharmacies: {currentUpload.summary.unique_pharmacies}
+                    </Typography>
+                  </Box>
+                )}
+                {currentUpload.unmatched_pharmacies && currentUpload.unmatched_pharmacies.length > 0 && (
+                  <Box sx={{ mt: 1 }}>
+                    <Typography variant="body2" color="warning.main">
+                      • Unmatched pharmacies: {currentUpload.unmatched_pharmacies.length}
+                    </Typography>
+                  </Box>
+                )}
+                <Box sx={{ mt: 2 }}>
+                  <Typography variant="body2" gutterBottom>
+                    Export processed invoice data:
+                  </Typography>
+                  <ButtonGroup variant="outlined" size="small">
+                    <Button
+                      startIcon={<Download />}
+                      onClick={() => handleExportData('csv')}
+                    >
+                      Export CSV
+                    </Button>
+                    <Button
+                      startIcon={<Download />}
+                      onClick={() => handleExportData('xlsx')}
+                    >
+                      Export Excel
+                    </Button>
+                  </ButtonGroup>
+                </Box>
+              </Alert>
+            )}
         </CardContent>
       </Card>
 
